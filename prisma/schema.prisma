@@ -40,6 +40,7 @@ model User {
   profile            Profile?               @relation("UserProfile")
   onboardingProgress OnboardingProgress?    @relation("UserOnboardingProgress")
   securityEvents     SecurityEvent[]        @relation("UserSecurityEvent")
+  userInterests      UserInterest[]         @relation("UserUserInterest")
 
   @@map("users")
 }
@@ -49,7 +50,7 @@ model User {
  * Password hashes are Argon2id PHC strings; plaintext is never persisted.
  */
 model PasswordCredential {
-  id          String   @id @default(uuid()) @db.Uuid
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId      String   @db.Uuid
   user        User     @relation("UserPasswordCredential", fields: [userId], references: [id], onDelete: Cascade)
   passwordHash String
@@ -65,7 +66,7 @@ model PasswordCredential {
  * so an external identity maps to exactly one user account (prevents pre-hijacking).
  */
 model OAuthAccount {
-  id             String   @id @default(uuid()) @db.Uuid
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId         String   @db.Uuid
   user           User     @relation("UserOAuthAccount", fields: [userId], references: [id], onDelete: Cascade)
   provider       String
@@ -74,6 +75,7 @@ model OAuthAccount {
   createdAt      DateTime @default(now()) @db.Timestamptz
 
   @@unique([provider, providerSubject])
+  @@index([userId])
   @@map("oauth_accounts")
 }
 
@@ -82,7 +84,7 @@ model OAuthAccount {
  * refreshTokenHash is a SHA-256 digest (never plaintext).
  */
 model Session {
-  id               String   @id @default(uuid()) @db.Uuid
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId           String   @db.Uuid
   user             User     @relation("UserSession", fields: [userId], references: [id], onDelete: Cascade)
   familyId         String   @db.Uuid
@@ -98,6 +100,8 @@ model Session {
   lastUsedAt       DateTime @default(now()) @db.Timestamptz
 
   @@map("sessions")
+  @@index([userId])
+  @@index([familyId])
 }
 
 /**
@@ -105,7 +109,7 @@ model Session {
  * tokenHash is a SHA-256 digest; plaintext is never persisted.
  */
 model AuthToken {
-  id        String   @id @default(uuid()) @db.Uuid
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId    String   @db.Uuid
   user      User     @relation("UserAuthToken", fields: [userId], references: [id], onDelete: Cascade)
   tokenHash String   @unique @db.Char(64)
@@ -115,13 +119,15 @@ model AuthToken {
   createdAt DateTime @default(now()) @db.Timestamptz
 
   @@map("auth_tokens")
+  @@index([userId])
+  @@index([userId, purpose])
 }
 
 /**
  * Public identity (profile). Handle is unique and immutable during M1.
  */
 model Profile {
-  id         String   @id @default(uuid()) @db.Uuid
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId     String   @db.Uuid @unique
   user       User     @relation("UserProfile", fields: [userId], references: [id], onDelete: Cascade)
   handle     String   @unique
@@ -138,7 +144,7 @@ model Profile {
  * Server-authoritative onboarding state machine.
  */
 model OnboardingProgress {
-  id         String   @id @default(uuid()) @db.Uuid
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId     String   @db.Uuid
   user       User     @relation("UserOnboardingProgress", fields: [userId], references: [id], onDelete: Cascade)
   currentStep String @default("PROFILE")
@@ -154,11 +160,12 @@ model OnboardingProgress {
  * Curated interest catalogue.
  */
 model InterestCatalog {
-  id        String   @id @default(uuid()) @db.Uuid
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   slug      String   @unique
   name      String
   category  String
   sortOrder Int
+  userInterests UserInterest[] @relation("InterestUserInterest")
 
   @@map("interest_catalog")
 }
@@ -169,9 +176,12 @@ model InterestCatalog {
 model UserInterest {
   userId     String @db.Uuid
   interestId String @db.Uuid
+  user       User     @relation("UserUserInterest", fields: [userId], references: [id], onDelete: Cascade)
+  interest   InterestCatalog @relation("InterestUserInterest", fields: [interestId], references: [id], onDelete: Cascade)
   createdAt  DateTime @default(now()) @db.Timestamptz
 
   @@id([userId, interestId])
+  @@index([interestId])
   @@map("user_interests")
 }
 
@@ -179,7 +189,7 @@ model UserInterest {
  * Append-only security audit log.
  */
 model SecurityEvent {
-  id        String   @id @default(uuid()) @db.Uuid
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId    String?  @db.Uuid
   user      User?    @relation("UserSecurityEvent", fields: [userId], references: [id], onDelete: SetNull)
   eventType String
@@ -189,13 +199,15 @@ model SecurityEvent {
   createdAt DateTime @default(now()) @db.Timestamptz
 
   @@map("security_events")
+  @@index([userId])
+  @@index([createdAt])
 }
 
 /**
  * Transactional outbox for reliable event dispatch (e.g. email delivery).
  */
 model OutboxEvent {
-  id         String   @id @default(uuid()) @db.Uuid
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   eventType  String
   payload    String
   status     String
@@ -203,4 +215,5 @@ model OutboxEvent {
   processedAt DateTime? @db.Timestamptz
 
   @@map("outbox_events")
+  @@index([status, createdAt])
 }

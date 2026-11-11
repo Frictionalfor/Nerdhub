@@ -1,6 +1,6 @@
 # Project Status
 
-**Current phase:** M0 — Engineering foundation (implemented + remediated)
+**Current phase:** M1 — Phase 1 human accepted with conditions; Phase 2 blocked
 **Current release:** Not released
 **Implementation status:** Implemented and verified locally
 
@@ -25,11 +25,11 @@ The engineering foundation is implemented and remediated per the M0 audit. The f
 - [x] Least-privilege Tauri capabilities (dialog plugin permission and unused webview/window permissions removed)
 - [x] Local setup instructions documented below
 
-## Milestone M1 — Phase 1 AUTHORIZED / IN PROGRESS
+## M1 Phase 1 — HUMAN ACCEPTED WITH CONDITIONS (2026-11-11)
 
 M1 (Identity and onboarding) product decisions were explicitly **ACCEPTED** by the project owner on 2026-11-10, and ADR 0008 was marked **Accepted** (2026-11-10), authorizing M1 Phase 1 implementation.
 
-The following pre-implementation conditions are satisfied:
+The following pre-implementation conditions were satisfied:
 
 - [x] Product decisions M1-P-01 through M1-P-04 — ACCEPTED (2026-11-10)
 - [x] ADR 0008 — Accepted (2026-11-10)
@@ -38,7 +38,7 @@ The following pre-implementation conditions are satisfied:
   - Refresh token idempotency response cache with authenticated encryption, dedicated ≥256-bit key (rotated every 90 days, never stored with ciphertext), 30-second TTL, exact same/different `Idempotency-Key` replay behavior
   - Maximum five concurrent sessions; oldest evicted deterministically (`created_at`, `session_id` tie-break); transactional eviction+creation; user notified which session was signed out
 
-M1 Phase 1 implementation (Database Schema & Cryptographic Foundation per `IMPLEMENTATION_PLAN.md`) is complete and verified:
+M1 Phase 1 implementation (Database Schema & Cryptographic Foundation per `IMPLEMENTATION_PLAN.md`) is complete:
 
 - [x] Prisma identity models + migration `0002_m1_identity_foundation`
 - [x] `CryptoService` (Argon2id with bounded concurrency semaphore, 256-bit tokens, SHA-256 digests)
@@ -47,7 +47,28 @@ M1 Phase 1 implementation (Database Schema & Cryptographic Foundation per `IMPLE
 - [x] Format, lint, typecheck, test, build all green across all 7 packages
 - [x] `docs/engineering/audits/M1_PHASE_1_IMPLEMENTATION_REPORT.md` written
 
-M1 Phase 2 (Sessions & JWT) has **not** been started; implementation pauses here for engineering review.
+### Human acceptance record
+
+- **Acceptance date:** 2026-11-11
+- **Accepted branch:** `feat/m1-identity-foundation`
+- **Acceptance evidence:** The human maintainer accepted the latest Antigravity independent re-audit, whose verdict is **APPROVED WITH CONDITIONS**.
+- All 12 original findings (**F1–F12**) are verified fixed; no new Critical or High findings were discovered.
+- Prisma schema and migration parity were verified, and the migration was successfully applied and verified against an isolated PostgreSQL instance.
+- The Argon2id benchmark uses the native, unmocked implementation.
+- Crypto semaphore concurrency limits and shutdown behavior were independently verified.
+- All seven workspace packages passed the checks reported in the accepted re-audit.
+- This is **M1 Phase 1 acceptance only**. It is not approval for production deployment.
+
+The following conditions are accepted as non-blocking follow-up work:
+
+1. Remove the vestigial mocked benchmark test during a later cleanup task.
+2. Address existing ESLint import-resolution warnings separately.
+3. Revalidate Argon2/threadpool behavior under sustained production-like load before production deployment.
+4. Add automated PostgreSQL container integration to CI in a future phase.
+
+## M1 Phase 2 — BLOCKED
+
+M1 Phase 2 (Sessions & JWT) remains **BLOCKED — awaiting explicit human authorization**. Phase 1 acceptance does not authorize Phase 2. Do not implement session endpoints, JWT/access guards, refresh-token rotation endpoints, OAuth flows, email-verification endpoints, onboarding endpoints, or other Phase 2 functionality until the maintainer explicitly authorizes it.
 
 ## Milestone M0 — complete
 
@@ -73,13 +94,12 @@ M1 Phase 2 (Sessions & JWT) has **not** been started; implementation pauses here
 
 - Tauri native compilation/release cannot be verified in this environment (no Rust toolchain).
 - CI workflow has not been executed against GitHub Actions (no runner access); validated as syntactically correct YAML only.
-- M1 Phase 1 implementation is in progress; tests for refresh rotation, session eviction, and Redis-outage fail-closed behavior are specified in `TESTING_STRATEGY.md` §2.4 but cannot be run until M1 authentication is implemented.
+- Phase 1 acceptance conditions are listed above. Tests for refresh rotation, session eviction, and Redis-outage fail-closed behavior are specified in `TESTING_STRATEGY.md` §2.4 and remain deferred while Phase 2 is blocked.
 
 ## Next work
 
-1. Complete M1 Phase 1 implementation (identity models, migration, CryptoService, contracts, tests).
-2. Select source/documentation license before making the repository public (docs/engineering/LICENSE_DECISION.md).
-3. Execute CI against a GitHub Actions runner with Node 26 + Docker.
-4. Begin M1 Phase 2 (Sessions & JWT) after Phase 1 engineering review.
+1. Select source/documentation license before making the repository public (docs/engineering/LICENSE_DECISION.md).
+2. Execute CI against a GitHub Actions runner with Node 26 + Docker.
+3. Keep M1 Phase 2 blocked until the human maintainer explicitly authorizes it.
 
 Update this file when milestone status changes. Do not mark work complete based only on generated code; require tests and review.

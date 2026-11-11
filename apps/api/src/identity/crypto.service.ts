@@ -11,7 +11,7 @@
  *
  * No plaintext passwords, hashes, or tokens are ever logged.
  */
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import argon2, { type Options as Argon2Options } from 'argon2';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 
@@ -38,7 +38,7 @@ const ARGON2ID_OPTIONS: Argon2Options = {
 const MAX_CONCURRENT_HASHES = 4;
 /** Maximum queued hashing requests; excess calls fail fast. */
 const MAX_QUEUE_DEPTH = 8;
-/** Per-operation execution timeout; releases the semaphore slot on hang. */
+/** Per-operation execution timeout for the caller. */
 const HASH_TIMEOUT_MS = 5_000;
 
 /**
@@ -48,8 +48,15 @@ const HASH_TIMEOUT_MS = 5_000;
  * wait for a slot. Callers beyond the queue depth fail fast so an
  * authentication flood cannot exhaust libuv threads or block unrelated API
  * requests (health, readiness, public queries).
+ *
+ * The semaphore slot is held for the entire lifetime of the underlying
+ * native Argon2 operation. A caller timeout does NOT release the slot early;
+ * the slot is released only when the native operation settles. This prevents
+ * a caller-side timeout from allowing a new operation to acquire a slot while
+ * the previous native hash is still executing (which would exceed the
+ * concurrency limit).
  */
-class ConcurrencySemaphore {
+export class ConcurrencySemaphore {
   private active = 0;
   private readonly waiters: Array<{
     resolve: () => void;
@@ -102,22 +109,49 @@ class ConcurrencySemaphore {
 
 /**
  * Runs an Argon2id operation under the concurrency semaphore with an
- * execution timeout. The semaphore slot is always released, even if the
- * underlying argon2 operation continues in the threadpool after a timeout.
+ * execution timeout for the caller.
+ *
+ * The semaphore slot is held for the entire lifetime of the underlying
+ * native operation. If the caller-side timeout fires first, the caller
+ * receives a timeout error but the slot remains occupied until the native
+ * operation settles (preventing slot starvation by a new operation).
+ *
+ * The timeout handle is always cleared when either the native operation
+ * settles or the timeout fires, preventing dangling timers.
+ *
+ * @param semaphore - The concurrency semaphore to acquire a slot from.
+ * @param op - The native operation to run under the semaphore.
+ * @param timeoutMs - Optional timeout override (ms). Defaults to HASH_TIMEOUT_MS.
  */
-async function runWithSemaphore<T>(
+export async function runWithSemaphore<T>(
   semaphore: ConcurrencySemaphore,
-  op: () => Promise<T>
+  op: () => Promise<T>,
+  timeoutMs: number = HASH_TIMEOUT_MS
 ): Promise<T> {
   await semaphore.acquire();
-  const timeout = new Promise<never>((_, reject) => {
-    setTimeout(() => reject(new Error('Hash operation timed out')), HASH_TIMEOUT_MS);
+
+  const nativePromise = op().finally(() => {
+    semaphore.release();
   });
 
+  let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutHandle = globalThis.setTimeout(() => {
+      reject(new Error('Hash operation timed out'));
+    }, timeoutMs);
+  });
+
+  const clearTimeoutHandle = () => {
+    if (timeoutHandle !== null) {
+      globalThis.clearTimeout(timeoutHandle);
+      timeoutHandle = null;
+    }
+  };
+
   try {
-    return await Promise.race([op(), timeout]);
+    return await Promise.race([nativePromise, timeoutPromise]);
   } finally {
-    semaphore.release();
+    clearTimeoutHandle();
   }
 }
 
@@ -128,8 +162,9 @@ async function runWithSemaphore<T>(
  * and is never written to application logs.
  */
 @Injectable()
-export class CryptoService {
+export class CryptoService implements OnModuleDestroy {
   private readonly semaphore = new ConcurrencySemaphore(MAX_CONCURRENT_HASHES, MAX_QUEUE_DEPTH);
+  private isShuttingDown = false;
 
   /**
    * Hash a password with Argon2id under the concurrency semaphore.
@@ -137,10 +172,14 @@ export class CryptoService {
    * Returns a PHC-formatted string (`$argon2id$v=19$m=65536,t=3,p=1$...`)
    * suitable for storage. Never logs the password or the resulting hash.
    *
-   * Throws when the hashing queue is saturated (callers map this to HTTP 429
-   * or 503) or when the operation exceeds the execution timeout.
+   * Throws when the service is shutting down, when the hashing queue is
+   * saturated (callers map this to HTTP 429 or 503), or when the operation
+   * exceeds the caller-side execution timeout.
    */
   async hashPassword(password: string): Promise<string> {
+    if (this.isShuttingDown) {
+      throw new Error('CryptoService is shutting down');
+    }
     if (!password || typeof password !== 'string') {
       throw new Error('Password must be a non-empty string');
     }
@@ -156,10 +195,14 @@ export class CryptoService {
    * concurrency semaphore. Returns `false` for invalid hashes or mismatches
    * without leaking which failure occurred.
    *
-   * Throws when the hashing queue is saturated (callers map this to HTTP 429
-   * or 503) or when the operation exceeds the execution timeout.
+   * Throws when the service is shutting down, when the hashing queue is
+   * saturated (callers map this to HTTP 429 or 503), or when the operation
+   * exceeds the caller-side execution timeout.
    */
   async verifyPassword(password: string, hash: string): Promise<boolean> {
+    if (this.isShuttingDown) {
+      throw new Error('CryptoService is shutting down');
+    }
     if (!password || typeof password !== 'string') {
       throw new Error('Password must be a non-empty string');
     }
@@ -239,5 +282,15 @@ export class CryptoService {
       maxConcurrent: MAX_CONCURRENT_HASHES,
       maxQueue: MAX_QUEUE_DEPTH,
     };
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.isShuttingDown = true;
+    // Reject all pending waiters so they fail fast during shutdown.
+    this.semaphore.rejectWaiters();
+    // Note: slots held by in-flight native operations are released when
+    // those operations settle via nativePromise.finally() in runWithSemaphore.
+    // We do not forcibly release them here, as that would allow a new
+    // operation (if any were admitted) to exceed the concurrency limit.
   }
 }

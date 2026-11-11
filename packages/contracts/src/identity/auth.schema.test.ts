@@ -13,13 +13,19 @@ import {
  * Unit tests for shared identity validation contracts (Zod schemas).
  *
  * Covers: email, password (NIST SP 800-63B length policy), handle (M1-P-04
- * regex), and composite registration/login schemas.
+ * regex + reserved names + normalization), and composite registration/login
+ * schemas.
  */
 describe('identity contracts', () => {
   describe('emailSchema', () => {
     it('accepts valid emails', () => {
       expect(emailSchema.parse('nerd@example.com')).toBe('nerd@example.com');
       expect(emailSchema.parse('a.b+tag@sub.example.org')).toBe('a.b+tag@sub.example.org');
+    });
+
+    it('trims and lowercases email addresses', () => {
+      expect(emailSchema.parse('  Nerd@Example.COM  ')).toBe('nerd@example.com');
+      expect(emailSchema.parse('\tUSER@Domain.ORG\n')).toBe('user@domain.org');
     });
 
     it('rejects invalid emails', () => {
@@ -61,16 +67,45 @@ describe('identity contracts', () => {
       ); // 30 chars
     });
 
+    it('normalizes handles to lowercase and trims whitespace', () => {
+      expect(handleSchema.parse('  Nerd_Hub  ')).toBe('nerd_hub');
+      expect(handleSchema.parse('\tALICE_01\n')).toBe('alice_01');
+      expect(handleSchema.parse('New_User')).toBe('new_user');
+    });
+
     it('rejects handles shorter than 3 or longer than 30', () => {
       expect(() => handleSchema.parse('ab')).toThrow();
       expect(() => handleSchema.parse('a'.repeat(31))).toThrow();
     });
 
-    it('rejects uppercase, spaces, and other characters', () => {
-      expect(() => handleSchema.parse('Nerd')).toThrow();
+    it('normalizes uppercase handles to lowercase', () => {
+      expect(handleSchema.parse('Nerd')).toBe('nerd');
+      expect(handleSchema.parse('New_User')).toBe('new_user');
+    });
+
+    it('rejects spaces, hyphens, dots, and other invalid characters', () => {
       expect(() => handleSchema.parse('nerd hub')).toThrow();
       expect(() => handleSchema.parse('nerd-hub')).toThrow();
       expect(() => handleSchema.parse('nerd.hub')).toThrow();
+    });
+
+    it('rejects reserved administrative handles', () => {
+      for (const reserved of [
+        'admin',
+        'root',
+        'support',
+        'nerdhub',
+        'api',
+        'mod',
+        'system',
+        'security',
+        'staff',
+        'help',
+      ]) {
+        expect(() => handleSchema.parse(reserved)).toThrow();
+        expect(() => handleSchema.parse(reserved.toUpperCase())).toThrow();
+        expect(() => handleSchema.parse(`  ${reserved}  `)).toThrow();
+      }
     });
   });
 
@@ -83,6 +118,16 @@ describe('identity contracts', () => {
       };
       const parsed = registerSchema.parse(input);
       expect(parsed).toEqual(input);
+    });
+
+    it('normalizes email and handle on registration', () => {
+      const parsed = registerSchema.parse({
+        email: '  Nerd@Example.COM  ',
+        password: 'correct-password-12345',
+        handle: '  Nerd_Hub  ',
+      });
+      expect(parsed.email).toBe('nerd@example.com');
+      expect(parsed.handle).toBe('nerd_hub');
     });
 
     it('rejects missing fields', () => {
@@ -99,6 +144,14 @@ describe('identity contracts', () => {
       };
       const parsed = loginSchema.parse(input);
       expect(parsed).toEqual(input);
+    });
+
+    it('normalizes email on login', () => {
+      const parsed = loginSchema.parse({
+        email: '  Nerd@Example.COM  ',
+        password: 'correct-password-12345',
+      });
+      expect(parsed.email).toBe('nerd@example.com');
     });
 
     it('rejects a login with an invalid password length', () => {

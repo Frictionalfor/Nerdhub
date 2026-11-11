@@ -10,12 +10,35 @@
  * with no arbitrary symbol/digit complexity rules.
  *
  * Handle policy follows M1-P-04: normalized lowercase ASCII
- * `^[a-z0-9_]{3,30}$`, immutable during M1.
+ * `^[a-z0-9_]{3,30}$`, immutable during M1. Reserved administrative names
+ * are rejected to prevent impersonation of system roles.
+ *
+ * Email addresses are trimmed and lowercased before validation so that
+ * lookups are case-insensitive and immune to accidental whitespace.
  */
 import { z } from 'zod';
 
-/** Case-insensitive email address, normalised (lowercased, trimmed) by callers. */
-export const emailSchema = z.string().email({ message: 'Invalid email address' });
+// Reserved administrative / system handles that must never be assigned.
+// Kept consistent with PRODUCT_DECISIONS.md (M1-P-04).
+export const RESERVED_HANDLES = new Set([
+  'admin',
+  'nerdhub',
+  'mod',
+  'api',
+  'system',
+  'root',
+  'support',
+  'security',
+  'staff',
+  'help',
+]);
+
+/** Case-insensitive email address, trimmed and lowercased before validation. */
+export const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .email({ message: 'Invalid email address' });
 
 /** Password: length-bounded per NIST SP 800-63B, no arbitrary complexity rules. */
 export const passwordSchema = z
@@ -23,11 +46,18 @@ export const passwordSchema = z
   .min(12, { message: 'Password must be at least 12 characters' })
   .max(128, { message: 'Password must not exceed 128 characters' });
 
-/** Handle: lowercase ASCII, 3-30 chars, immutable during M1. */
-export const handleSchema = z.string().regex(/^[a-z0-9_]{3,30}$/, {
-  message:
-    'Handle must contain only lowercase letters, digits, and underscores, and be 3-30 characters',
-});
+/** Handle: normalized lowercase ASCII, 3-30 chars, immutable during M1. */
+export const handleSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9_]{3,30}$/, {
+    message:
+      'Handle must contain only lowercase letters, digits, and underscores, and be 3-30 characters',
+  })
+  .refine((handle) => !RESERVED_HANDLES.has(handle), {
+    message: 'This handle is reserved and cannot be used',
+  });
 
 /** Registration request body. */
 export const registerSchema = z.object({
