@@ -196,7 +196,7 @@ describe('CryptoService concurrency semaphore (F2, F7)', () => {
 
     expect(service.getSemaphoreStats().active).toBe(1);
 
-    await expect(service.hashPassword('post-shutdown')).rejects.toThrow(
+    await expect(service.hashPassword('post-shutdown-pwd')).rejects.toThrow(
       'CryptoService is shutting down'
     );
 

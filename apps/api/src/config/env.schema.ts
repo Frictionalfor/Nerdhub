@@ -14,6 +14,8 @@ export const EnvSchema = z.object({
   REDIS_URL: z.string().url().optional(),
   API_BASE_URL: z.string().url().optional(),
   REQUEST_ID_HEADER: z.string().default('x-request-id'),
+  SESSION_SECRET: z.string().min(32),
+  REFRESH_IDEMPOTENCY_KEY: z.string().min(32),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
